@@ -1,4 +1,4 @@
-name: 建议
+name: 功能建议
 description: 想要什么功能
 body:
   - type: textarea

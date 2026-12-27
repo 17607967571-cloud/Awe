@@ -1,4 +1,4 @@
-name: 问题
+name: 问题反馈
 description: 闪退、卡住、显示不对
 body:
   - type: input
