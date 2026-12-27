@@ -26,7 +26,7 @@ struct ChatScreen: View {
                     if breaks { Text(m.date.moment).font(.caption).foregroundStyle(.secondary).padding(.top, i == 0 ? 8 : 20).padding(.bottom, 10) }
                     // 同一个人连着说的挨在一起
                     let follows = !breaks && before?.isMine == m.isMine && before?.sender == m.sender && before?.isSystem == false
-                    row(m, showsSender: chat.conversation.isGroup && !m.isMine && !follows)
+                    row(m, showsSender: chat.conversation.isGroup && !m.isMine && !follows, leads: !follows)
                         .padding(.top, breaks ? 0 : follows ? 3 : 12)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -49,7 +49,11 @@ struct ChatScreen: View {
             }
         }
         .safeAreaBar(edge: .bottom) {
-            Composer(placeholder: "发消息", draft: draft, onPhoto: { chat.send(image: $0) }) {
+            Composer(placeholder: "发消息", draft: draft, onPhoto: { data in
+                guard Features.sendingEnabled else { router.say(Features.sendingNote); return }
+                chat.send(image: data)
+            }) {
+                guard Features.sendingEnabled else { router.say(Features.sendingNote); return }
                 chat.send(draft.text)
                 draft.clear()
             }
@@ -73,14 +77,16 @@ struct ChatScreen: View {
         .fullScreenCover(item: $picture) { PictureViewer(url: $0.url, key: $0.key, data: $0.data) }
     }
 
-    @ViewBuilder private func row(_ m: ChatMessage, showsSender: Bool) -> some View {
+    @ViewBuilder private func row(_ m: ChatMessage, showsSender: Bool, leads: Bool) -> some View {
         if case .system(let text) = m.body {
             Text(text).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.vertical, 6).padding(.horizontal, 24)
         } else {
             HStack(alignment: .bottom, spacing: 8) {
                 if m.isMine { Spacer(minLength: 56); status(m) }
+                // 对方的消息带头像；同一个人连着说，只有第一条有，后面留空位对齐
+                else { avatar(m, show: leads) }
                 VStack(alignment: .leading, spacing: 3) {
-                    if showsSender, let s = m.sender { Text(s.name).font(.caption).foregroundStyle(.secondary).padding(.leading, 14) }
+                    if showsSender, let s = m.sender { Text(s.name).font(.caption).foregroundStyle(.secondary).padding(.leading, 2) }
                     bubble(m)
                         .contextMenu {
                             if case .text(let t) = m.body { Button("拷贝", systemImage: "doc.on.doc") { UIPasteboard.general.string = t } }
@@ -94,11 +100,27 @@ struct ChatScreen: View {
         }
     }
 
+    /// 对方头像，36pt。成组时只有第一条画，后面留等宽空位让气泡对齐。点开进主页
+    @ViewBuilder private func avatar(_ m: ChatMessage, show: Bool) -> some View {
+        if show {
+            Button {
+                if let peer = m.sender ?? chat.conversation.peer { router.open(.author(peer)) }
+            } label: {
+                RemoteImage(url: m.sender?.avatar ?? chat.conversation.avatar, pixels: 108)
+                    .frame(width: 36, height: 36).clipShape(.circle)
+                    .overlay { Circle().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5) }
+            }
+            .buttonStyle(.plain)
+        } else {
+            Color.clear.frame(width: 36, height: 36)
+        }
+    }
+
     @ViewBuilder private func status(_ m: ChatMessage) -> some View {
         switch m.state {
         case .sending: ProgressView().controlSize(.small).padding(.bottom, 10)
         case .failed:
-            Button("重新发送", systemImage: "exclamationmark.circle.fill") { chat.retry(m) }
+            Button("重新发送", systemImage: "exclamationmark.circle.fill") { if Features.sendingEnabled { chat.retry(m) } else { router.say(Features.sendingNote) } }
                 .labelStyle(.iconOnly).foregroundStyle(.red).buttonStyle(.plain).frame(width: 32, height: 40)
         case .unconfirmed: Text("未确认").font(.caption2).foregroundStyle(.secondary).padding(.bottom, 12)
         case .sent: EmptyView()

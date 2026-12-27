@@ -342,6 +342,8 @@ final class DYNativeIM {
 
     private var seq = UInt64(10000 + Int(Date().timeIntervalSince1970) % 50000)
     var selfUID: UInt64 = 0
+    /// 用登录账号已知的 uid 兜底。IM 响应里的 selfUID 是懒加载的，没学到时自己发的消息会被判成对方发的（跑到对面去）
+    func seedSelf(_ uid: UInt64) { if selfUID == 0, uid > 0 { selfUID = uid } }
     /// 会话缓存（id → 会话），拿票据用
     private(set) var conversations: [String: DYIMConversation] = [:]
 
@@ -496,7 +498,7 @@ final class DYNativeIM {
     }
 
     /// 发一条命令。网络错误原样抛出（调用方据此区分「肯定没发」和「可能发了」）。
-    private func call(_ cmd: Cmd, _ payload: Data, identity: (token: String, deviceID: String)? = nil) async throws -> DYPB.Fields {
+    private func call(_ cmd: Cmd, _ payload: Data, identity: (token: String, deviceID: String)? = nil, retried: Bool = false) async throws -> DYPB.Fields {
         let ck = await DYNativeCookies.load()
         guard !(ck.map["sessionid"] ?? "").isEmpty else { throw DYIMError.noLogin }
         var r = URLRequest(url: URL(string: Self.host + Self.paths[cmd]!)!)
@@ -517,8 +519,20 @@ final class DYNativeIM {
         let safeMsg = String(msg.prefix(60)).filter { $0.isASCII }
         DYLiveModel.log("DDNATIVEIM cmd=\(cmd.rawValue) status=\(status) msg=\(safeMsg) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
         if status != 0 {
-            // 服务器明确答复了错误 = 这次没发出去
-            if msg.lowercased().contains("session") { throw DYIMError.noLogin }
+            // 网页发私信后抖音会换 sessionid，原生这次用的还是旧 cookie，才被判 session 异常。
+            // 换上网页里的新 cookie 重试一次，真掉登录了第二次还会报，再抛 noLogin
+            if msg.lowercased().contains("session") {
+                let old = ck.map["sessionid"] ?? ""
+                DYNativeCookies.invalidate()
+                if !retried {
+                    let fresh = await DYNativeCookies.load(maxAge: 0)
+                    if !(fresh.map["sessionid"] ?? "").isEmpty, fresh.map["sessionid"] != old {
+                        DYLiveModel.log("DDNATIVEIM cmd=\(cmd.rawValue) session 过期，换新 cookie 重试")
+                        return try await call(cmd, payload, identity: identity, retried: true)
+                    }
+                }
+                throw DYIMError.noLogin
+            }
             throw DYIMError.rejected("\(status) \(safeMsg)")
         }
         if let uid = top.int(13), uid > 0 { selfUID = uid }

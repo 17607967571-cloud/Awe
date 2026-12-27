@@ -155,9 +155,10 @@ public final class PlayerPool {
     }
 
     private func configure(_ p: AVPlayer) {
+        // 等缓冲再播，变速时才不会一帧一帧地卡（不自动等的话 2 倍下喂不上数据就卡）
         p.automaticallyWaitsToMinimizeStalling = true
         p.actionAtItemEnd = .none
-        // 声音不在播放器里（见 SoundTrack），单把画面投出去会没声音
+        // 声音在播放器里自己出，投屏只给画面会没声音
         p.allowsExternalPlayback = false
         p.preventsDisplaySleepDuringVideoPlayback = !listens
     }
@@ -283,6 +284,8 @@ public final class PlayerPool {
         }
         let item = AVPlayerItem(asset: asset)
         item.preferredForwardBufferDuration = 8
+        // 变速保音高，用偏语音、低失真的算法（.spectral 在 1.5/2 倍会发飘）。只设一次，别跟着 rate 改——改算法也会停 timebase
+        item.audioTimePitchAlgorithm = .timeDomain
         return item
     }
 
@@ -319,10 +322,10 @@ public final class PlayerPool {
     /// 能自己读这条的音轨，就把播放器里的音轨关掉，返回出声的那一路；读不了返回 nil，声音仍由播放器出。
     /// 只能在开播前做
     private static func separateSound(of item: AVPlayerItem, at start: Double) async -> SoundTrack? {
-        guard await ready(item, timeout: 30), let url = (item.asset as? AVURLAsset)?.url, let source = DYStream.audioSource(for: url),
-              let sound = await SoundTrack.load(source, at: start) else { return nil }
-        item.tracks.forEach { if $0.assetTrack?.mediaType == .audio { $0.isEnabled = false } }
-        return sound
+        // 不再把音轨从播放器里分出来：分离会在接/拔耳机（路由变化）时让被关的音轨复活，和分离出的那路一起响成回声。
+        // 变速不卡改由 setRate(_:time:atHostTime:) 保证（见 glide）。只等画面就绪，声音一直由播放器自己出
+        _ = await ready(item, timeout: 30)
+        return nil
     }
 
     private func silence(_ s: Slot) {

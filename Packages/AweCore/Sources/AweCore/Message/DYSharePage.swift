@@ -28,6 +28,8 @@ enum DYSharePage {
            let o = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: String] {
             state = o["state"] == "sent" && o["source"] != "callback" ? "unconfirmed" : o["state"] ?? "unconfirmed"
         }
+        // 分享框发完和网页发私信一样会换 sessionid，作废原生 cookie，免得接着轮询用旧的被判 session 异常
+        DYNativeCookies.invalidate()
         DYLiveModel.log("DDFORWARD send=\(state) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
         if ["unconfirmed", "note-rejected", "note-unconfirmed"].contains(state) { unconfirmed.insert(once) }
         switch state {

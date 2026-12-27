@@ -104,8 +104,12 @@ struct PostGrid: View {
     var emptyText = "暂无作品"
     /// 这一批叫什么
     var name = "作品"
+    /// 封面网格把「刚刚看过哪条」和滚动能力交给外面，用它在底下浮一个跳转按钮
+    var resume: GridResume?
     @Namespace private var zoom
     @State private var shelf = Shelf()
+    /// 从这个网格点开的那条流，current 就是刚刚看到的那条
+    @State private var opened: FeedModel?
     @Environment(Router.self) private var router
 
     var body: some View {
@@ -121,22 +125,44 @@ struct PostGrid: View {
     }
 
     private func open(_ i: Int) {
-        let list = list
         let model = list.feed(from: i, name: name)
         model.opensDetail = style == .notes
+        if resume != nil { opened = model }
         router.open(.watch(model, zoom))
     }
 
+    private var watchedID: String? { opened?.current?.id }
+
     private var covers: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 118, maximum: 220), spacing: 2)], spacing: 2) {
-            ForEach(Array(list.items.enumerated()), id: \.element.id) { i, post in
-                Button { open(i) } label: { RemoteImage(url: post.poster, pixels: 500).aspectRatio(3 / 4, contentMode: .fit).contentShape(.rect) }
-                    .buttonStyle(.plain)
-                    .matchedTransitionSource(id: post.id, in: zoom) { $0.clipShape(.rect(cornerRadius: 0)) }
-                    .accessibilityLabel(post.caption)
-                    .onAppear { if post.id == list.items.last?.id { Task { await list.loadMore() } } }
+        ScrollViewReader { proxy in
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 118, maximum: 220), spacing: 1)], spacing: 1) {
+                ForEach(Array(list.items.enumerated()), id: \.element.id) { i, post in cover(i, post) }
             }
+            .onChange(of: watchedID, initial: true) { resume?.watched = watchedID }
+            // 这个 reader 在外面那层 ScrollView 里，scrollTo 滚的就是整页
+            .onAppear { resume?.scroll = { id in withAnimation(.smooth(duration: 0.35)) { proxy.scrollTo(id, anchor: .center) } } }
         }
+    }
+
+    private func cover(_ i: Int, _ post: Post) -> some View {
+        let watched = post.id == watchedID
+        return Button { open(i) } label: {
+            RemoteImage(url: post.poster, pixels: 500)
+                .aspectRatio(3 / 4, contentMode: .fit)
+                .overlay(alignment: .bottomLeading) {
+                    Label(post.likes.short, systemImage: "heart.fill")
+                        .font(.caption2.weight(.medium)).labelStyle(.titleAndIcon).imageScale(.small)
+                        .foregroundStyle(.white).shadow(color: .black.opacity(0.5), radius: 2, y: 0.5)
+                        .padding(.horizontal, 7).padding(.vertical, 6)
+                }
+                .overlay { if watched { WatchedMark() } }
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .id(post.id)
+        .matchedTransitionSource(id: post.id, in: zoom) { $0.clipShape(.rect(cornerRadius: 0)) }
+        .accessibilityLabel(watched ? "刚刚看过，\(post.caption)" : post.caption)
+        .onAppear { if post.id == list.items.last?.id { Task { await list.loadMore() } } }
     }
 
     @ViewBuilder private var state: some View {
@@ -153,5 +179,46 @@ struct PostGrid: View {
         } else if list.hasLoaded, !list.isLoading {
             Text(emptyText).foregroundStyle(.secondary)
         } else { ProgressView() }
+    }
+}
+
+/// 封面网格和外面那页之间传「刚刚看过哪条」和滚过去的能力
+@MainActor
+@Observable
+final class GridResume {
+    var watched: String?
+    @ObservationIgnored var scroll: (String) -> Void = { _ in }
+}
+
+/// 盖在刚刚看过那条封面上的标记
+private struct WatchedMark: View {
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.45)
+            VStack(spacing: 5) {
+                Image(systemName: "play.circle.fill").font(.system(size: 26))
+                Text("刚刚看过").font(.caption2.weight(.semibold))
+            }
+            .foregroundStyle(.white)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+extension View {
+    /// 页面底下浮一个「刚刚看过」，点了滚回那条
+    func watchedJump(_ resume: GridResume) -> some View {
+        overlay(alignment: .bottomTrailing) {
+            if let id = resume.watched {
+                Button { resume.scroll(id) } label: {
+                    Label("刚刚看过", systemImage: "chevron.up").font(.footnote.weight(.semibold)).labelIconToTitleSpacing(4)
+                        .padding(.horizontal, 14).frame(height: 40).contentShape(.capsule)
+                }
+                .buttonStyle(.plain).glassEffect(.regular.tint(.page.opacity(0.5)), in: .capsule)
+                .padding(.trailing, 16).padding(.bottom, 12)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .animation(.smooth(duration: 0.25), value: resume.watched)
     }
 }

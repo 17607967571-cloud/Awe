@@ -154,6 +154,7 @@ struct ShareSheet: View {
 
     /// 面板留着，一个个打勾，全发完自己收起来。中途关掉也会接着发，发完在外面说一声
     private func send(_ list: [Conversation]) {
+        guard Features.sendingEnabled else { router.say(Features.sendingNote); return }
         guard !list.isEmpty, !isSending else { return }
         typing = false
         let note = note, post = post, router = router

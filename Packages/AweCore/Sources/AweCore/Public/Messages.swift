@@ -394,7 +394,11 @@ public final class Chat {
         } catch {
             guard !Task.isCancelled else { return }
             DYLiveModel.log("DDCHAT 加载失败 \(error)")
-            if case DYIMError.noLogin = error { needsLogin = true }
+            // 原生 IM 的 session 刚被网页发私信转过：资料接口还读得到就是登录没掉，下一轮用新 cookie 再试
+            if case DYIMError.noLogin = error {
+                if await AweClient.shared.stillSignedIn() { return }
+                needsLogin = true
+            }
             if raw.isEmpty { self.error = needsLogin ? "登录已失效，请重新登录" : "暂时无法加载，请稍后重试" }
         }
     }
@@ -499,6 +503,8 @@ public final class Chat {
                 mark(local, DYIMMessage.sendFailed)
                 return
             }
+            // 网页发完抖音换了 sessionid，原生读要用新的，不然这条会被判 session 异常
+            DYNativeCookies.invalidate()
             // 新会话：第一条发出去之后才有会话 id
             if conversation.id.isEmpty { await Inbox.shared.refresh() }
             round = 0

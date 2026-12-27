@@ -62,9 +62,13 @@ public final class DanmakuView: UIView {
     private var wake = 0
     private var lanes = 0
     private var isOn = true
-    private var density = DanmakuSettings.Density.standard
+    /// 设置里要的行数；实际铺几行还要按屏幕高度收（见 lanes）
+    private var wantLanes = 4
+    private var perSecond = 8
     private var fontSize: CGFloat = 17
     private var strength: CGFloat = 0.95
+    private var vertical: CGFloat = 0
+    private var tint = DanmakuSettings.Tint.solid(1, 1, 1)
 
     public override init(frame: CGRect) {
         super.init(frame: frame)
@@ -86,7 +90,9 @@ public final class DanmakuView: UIView {
             strength = s.opacity
             images = [:]; drawing = []; drawnTo = 0; edition &+= 1
         }
-        if density != s.density { density = s.density; setNeedsLayout() }
+        if wantLanes != s.lanes { wantLanes = s.lanes; perSecond = s.perSecond; setNeedsLayout() }
+        if vertical != CGFloat(s.vertical) { vertical = CGFloat(s.vertical); setNeedsLayout() }
+        if tint != s.color { tint = s.color; images = [:]; drawing = []; drawnTo = 0; edition &+= 1 }
         merge(track?.items ?? [])
         if isOn != s.isOn {
             isOn = s.isOn
@@ -100,11 +106,16 @@ public final class DanmakuView: UIView {
         super.layoutSubviews()
         // 只占画面上面三分之一；横屏视频的画面矮，至少给两行
         let room = max(bounds.height / 3, min(bounds.height * 0.6, Self.laneHeight * 2 + topInset)) - topInset
-        lanes = min(density.lanes, max(Int(room / Self.laneHeight), 0))
+        lanes = min(wantLanes, max(Int(room / Self.laneHeight), 0))
         var top = topInset
         if let edge {
-            let half = min(density.lanes / 2, Int((edge - topInset) / Self.laneHeight), Int((bounds.height - edge) / 2 / Self.laneHeight))
+            let half = min(wantLanes / 2, Int((edge - topInset) / Self.laneHeight), Int((bounds.height - edge) / 2 / Self.laneHeight))
             if half > 0 { lanes = half * 2; top = edge - CGFloat(half) * Self.laneHeight }
+        }
+        // 用户上下挪：最多挪到半屏，别挪出画面
+        if vertical != 0 {
+            let band = CGFloat(lanes) * Self.laneHeight
+            top = min(max(top + vertical * bounds.height * 0.5, topInset), max(topInset, bounds.height - band))
         }
         quietly { clip.frame = CGRect(x: 0, y: top, width: bounds.width, height: CGFloat(lanes) * Self.laneHeight)
             fade.frame = clip.bounds
@@ -234,7 +245,7 @@ public final class DanmakuView: UIView {
             let key = d.text.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil).filter { !$0.isWhitespace }
             // 十秒内同样的话只出一次
             if key.isEmpty || (!mine && lastShown[key].map { d.offset - $0 < 10 } == true) { cursor += 1; continue }
-            if !mine, recent.count >= density.perSecond { return }
+            if !mine, recent.count >= perSecond { return }
             // 表情图还在下载，等它一秒
             if images[d.id] == nil, drawing.contains(d.id), t - d.offset < 1, !Self.codes(d.text).isEmpty { return }
             let picture = picture(of: d), screen = bounds.width
@@ -287,12 +298,12 @@ public final class DanmakuView: UIView {
 
     private func draw(_ todo: [DYDanmaku]) {
         guard !todo.isEmpty else { return }
-        let size = fontSize, alpha = strength, scale = traitCollection.displayScale, edition = edition
+        let size = fontSize, alpha = strength, scale = traitCollection.displayScale, edition = edition, tint = tint
         Task { [weak self] in
             let emoticons = await Self.emoticons(in: todo.map(\.text))
             let out = await withCheckedContinuation { done in
                 Self.canvas.async {
-                    done.resume(returning: todo.map { Drawn(id: $0.id, picture: Self.draw($0.text, emoticons, size, alpha, scale)) })
+                    done.resume(returning: todo.map { Drawn(id: $0.id, picture: Self.draw($0.text, emoticons, size, alpha, scale, tint, $0.id)) })
                 }
             }
             guard let self, edition == self.edition else { return }
@@ -313,7 +324,7 @@ public final class DanmakuView: UIView {
         let emoticons = Dictionary(Self.codes(d.text).compactMap { c in
             table[c].flatMap { ImageStore.shared.cached($0, pixels: 96) ?? UIImage(contentsOfFile: $0.path) }.map { (c, $0) }
         }, uniquingKeysWith: { a, _ in a })
-        let p = Self.draw(d.text, emoticons, fontSize, strength, traitCollection.displayScale)
+        let p = Self.draw(d.text, emoticons, fontSize, strength, traitCollection.displayScale, tint, d.id)
         images[d.id] = p
         return p
     }
@@ -335,13 +346,26 @@ public final class DanmakuView: UIView {
     }
 
     /// 白字加一层细阴影；[捂脸] 这类代码换成图
-    private nonisolated static func draw(_ s: String, _ emoticons: [String: UIImage], _ fontSize: CGFloat, _ alpha: CGFloat, _ scale: CGFloat) -> (image: CGImage?, size: CGSize) {
+    /// id 定调色：随机色由它算出稳定的色相，同一条弹幕颜色不变
+    private nonisolated static func hue(_ id: String) -> CGFloat {
+        var h: UInt64 = 1469598103934665603
+        for b in id.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+        return CGFloat(h % 1000) / 1000
+    }
+
+    private nonisolated static func draw(_ s: String, _ emoticons: [String: UIImage], _ fontSize: CGFloat, _ alpha: CGFloat, _ scale: CGFloat, _ tint: DanmakuSettings.Tint, _ id: String) -> (image: CGImage?, size: CGSize) {
+        let rainbow = tint == .rainbow
+        let base: UIColor = switch tint {
+        case .rainbow: .white
+        case .random: UIColor(hue: hue(id), saturation: 0.72, brightness: 1, alpha: 1)
+        case .solid: tint.rgb.map { UIColor(red: $0.0, green: $0.1, blue: $0.2, alpha: 1) } ?? .white
+        }
         let shadow = NSShadow()
         shadow.shadowColor = UIColor.black.withAlphaComponent(0.7)
         shadow.shadowBlurRadius = 1.5
         shadow.shadowOffset = CGSize(width: 0, height: 1)
         let font = UIFont.systemFont(ofSize: fontSize, weight: .semibold)
-        let style: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.white.withAlphaComponent(alpha), .shadow: shadow]
+        let style: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: base.withAlphaComponent(alpha), .shadow: shadow]
         let line = NSMutableAttributedString(string: s.replacingOccurrences(of: "\n", with: " "), attributes: style)
         if !emoticons.isEmpty {
             let text = line.string
@@ -359,7 +383,18 @@ public final class DanmakuView: UIView {
         format.scale = scale
         format.opaque = false
         format.preferredRange = .standard
-        return (UIGraphicsImageRenderer(size: box, format: format).image { _ in line.draw(at: CGPoint(x: pad, y: pad)) }.cgImage, box)
+        return (UIGraphicsImageRenderer(size: box, format: format).image { ctx in
+            line.draw(at: CGPoint(x: pad, y: pad))
+            // 彩虹：把已经画好的字当蒙版，盖一条横向渐变
+            if rainbow {
+                ctx.cgContext.setBlendMode(.sourceAtop)
+                let hues: [CGFloat] = [0, 0.09, 0.16, 0.33, 0.5, 0.66, 0.82]
+                let colors = hues.map { UIColor(hue: $0, saturation: 0.85, brightness: 1, alpha: alpha).cgColor }
+                if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: nil) {
+                    ctx.cgContext.drawLinearGradient(g, start: CGPoint(x: 0, y: box.height / 2), end: CGPoint(x: box.width, y: box.height / 2), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                }
+            }
+        }.cgImage, box)
     }
 
     private func quietly(_ body: () -> Void) {

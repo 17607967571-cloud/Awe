@@ -8,6 +8,7 @@ struct MeScreen: View {
     @Environment(Router.self) private var router
     @State private var kind: Library = .posts
     @State private var lists: [Library: Paged<Post>] = [:]
+    @State private var resume = GridResume()
 
     var body: some View {
         Group {
@@ -39,9 +40,10 @@ struct MeScreen: View {
                 Picker("分类", selection: $kind) { ForEach(Library.allCases, id: \.self) { Text($0.title).tag($0) } }
                     .pickerStyle(.segmented)
                     .padding(.horizontal, 16).padding(.vertical, 12)
-                PostGrid(list: list(kind), name: kind.title).id(kind)
+                PostGrid(list: list(kind), name: kind.title, resume: resume).id(kind)
             }
         }
+        .watchedJump(resume)
         .refreshable {
             await client.loadMe()
             await list(kind).reload()
@@ -71,6 +73,7 @@ struct AuthorScreen: View {
     @State private var profile: Profile?
     @State private var followed: Bool
     @State private var list: Paged<Post>
+    @State private var resume = GridResume()
 
     init(author: Author) {
         self.author = author
@@ -94,16 +97,29 @@ struct AuthorScreen: View {
                     }
                 }
                 Text("作品 \(profile?.works.short ?? "")").font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.top, 22).padding(.bottom, 10)
-                PostGrid(list: list, name: author.name)
+                PostGrid(list: list, name: author.name, resume: resume)
             }
         }
+        .watchedJump(resume)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("刷新", systemImage: "arrow.clockwise") { Task { await refresh() } }
+            }
+        }
         .task {
             async let works: Void = list.loadMore()
             do { profile = try await client.profile(author) } catch { router.handle(error) }
             if client.session == .signedIn { followed = await client.isFollowing(author) }
             await works
         }
+    }
+
+    private func refresh() async {
+        async let works: Void = list.reload()
+        if let p = try? await client.profile(author) { profile = p }
+        if client.session == .signedIn { followed = await client.isFollowing(author) }
+        await works
     }
 
     private func message() {

@@ -47,16 +47,82 @@ struct DanmakuSwitch: View {
     }
 }
 
-/// 密度、字号、不透明度，按钮里和设置页里是同一份
+/// 密度、字号、不透明度、位置、颜色。按钮里和设置页里是同一份
 struct DanmakuOptions: View {
     var body: some View {
         @Bindable var s = DanmakuSettings.shared
-        LabeledContent("密度") {
-            Picker("密度", selection: $s.density) { ForEach(DanmakuSettings.Density.allCases) { Text($0.title).tag($0) } }
-                .labelsHidden().pickerStyle(.segmented).frame(maxWidth: 170)
-        }
+        LabeledContent("行数") { LaneStepper(lanes: $s.lanes) }
         LabeledContent("字号") { Slider(value: $s.fontSize, in: DanmakuSettings.fontSizes, step: 1).frame(maxWidth: 170) }
         LabeledContent("不透明度") { Slider(value: $s.opacity, in: DanmakuSettings.opacities).frame(maxWidth: 170) }
+        LabeledContent {
+            Slider(value: $s.vertical, in: DanmakuSettings.verticals).frame(maxWidth: 170)
+        } label: { Text("位置") } 
+        LabeledContent("颜色") { DanmakuColors(settings: s) }
+    }
+}
+
+/// 行数步进器：— 4 ＋
+private struct LaneStepper: View {
+    @Binding var lanes: Int
+    private let range = DanmakuSettings.laneRange
+    var body: some View {
+        HStack(spacing: 0) {
+            key("minus") { lanes = max(lanes - 1, range.lowerBound) }.disabled(lanes <= range.lowerBound)
+            Text("\(lanes)").font(.subheadline.weight(.semibold)).monospacedDigit().frame(minWidth: 32)
+            key("plus") { lanes = min(lanes + 1, range.upperBound) }.disabled(lanes >= range.upperBound)
+        }
+        .background(.primary.opacity(0.08), in: .capsule)
+        .sensoryFeedback(.selection, trigger: lanes)
+    }
+
+    private func key(_ symbol: String, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            Image(systemName: symbol).font(.system(size: 13, weight: .bold)).frame(width: 42, height: 32).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 取色器选任意颜色，旁边两个特殊项：随机（一条一色）、彩虹（渐变）
+private struct DanmakuColors: View {
+    let settings: DanmakuSettings
+    var body: some View {
+        HStack(spacing: 14) {
+            ColorPicker(selection: picked, supportsOpacity: false) { Text("弹幕颜色") }
+                .labelsHidden()
+                .overlay { Circle().strokeBorder(.white, lineWidth: 2).opacity(settings.colorMode == .solid ? 1 : 0).padding(-3) }
+                .accessibilityLabel("取色")
+            mode(.random, Circle().fill(AngularGradient(colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red], center: .center)))
+                .accessibilityLabel("随机")
+            mode(.rainbow, Circle().fill(LinearGradient(colors: [.red, .orange, .yellow, .green, .blue, .purple], startPoint: .leading, endPoint: .trailing)))
+                .accessibilityLabel("彩虹")
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: 190)
+        .sensoryFeedback(.selection, trigger: settings.colorMode)
+    }
+
+    /// 取色器映射到 solidColor，选了就切到单色
+    private var picked: Binding<Color> {
+        Binding {
+            let c = DanmakuSettings.unpack(settings.solidColor)
+            return Color(.sRGB, red: c.0, green: c.1, blue: c.2)
+        } set: {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            UIColor($0).getRed(&r, green: &g, blue: &b, alpha: &a)
+            settings.solidColor = DanmakuSettings.pack(Double(r), Double(g), Double(b))
+            settings.colorMode = .solid
+        }
+    }
+
+    private func mode(_ m: DanmakuSettings.ColorMode, _ swatch: some View) -> some View {
+        Button { settings.colorMode = m } label: {
+            swatch.frame(width: 26, height: 26)
+                .overlay { Circle().strokeBorder(.white, lineWidth: 2).opacity(settings.colorMode == m ? 1 : 0) }
+                .overlay { Circle().strokeBorder(.primary.opacity(0.15), lineWidth: 1) }
+                .padding(2)
+        }
+        .buttonStyle(.plain)
     }
 }
 

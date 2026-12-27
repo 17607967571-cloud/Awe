@@ -23,7 +23,9 @@ struct WatchTools: View {
         let home = ToolItem(title: "首页", symbol: "square.grid.2x2", action: .run(router.back))
         let settings = ToolItem(title: "设置", symbol: "gearshape", action: .run { router.open(.settings) })
         let me = ToolItem(title: "我", symbol: "person", action: .run { router.open(.me) })
-        let head = isMain ? [home, me, search] : [search]
+        // 数据流没有下拉刷新，换一批放这里
+        let refresh = ToolItem(title: "刷新", symbol: "arrow.clockwise", action: .run { Task { await model.reload() } })
+        let head = isMain ? [refresh, home, me, search] : [search]
         guard let post = model.current, post.live == nil else { return head + [settings] }
 
         let tools = PostTools(post: post, model: model, client: client, router: router)

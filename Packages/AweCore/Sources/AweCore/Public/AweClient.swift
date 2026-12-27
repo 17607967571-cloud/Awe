@@ -65,9 +65,20 @@ public final class AweClient {
         if session == .signedIn { await loadMe() }
     }
 
+    /// 原生接口报「未登录」时核对一次：资料还读得到就是登录还在，只是这一下被拦或会话刚转。20 秒内不重复问
+    @ObservationIgnored private var loginChecked = (at: Date.distantPast, ok: true)
+    public func stillSignedIn() async -> Bool {
+        if Date.now.timeIntervalSince(loginChecked.at) < 20 { return loginChecked.ok }
+        let ok = (try? await bridge.selfProfile()) != nil
+        loginChecked = (.now, ok)
+        return ok
+    }
+
     public func loadMe() async {
         guard let u = try? await bridge.selfProfile() else { return }
         me = Profile(u)
+        // 把自己的 uid 交给私信，免得它还没从响应里学到时，自己发的消息被判成对方的
+        if let uid = (me?.author.uid).flatMap({ UInt64($0) }) { DYNativeIM.shared.seedSelf(uid) }
         await SessionKeeper.shared.save()
     }
 
