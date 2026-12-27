@@ -18,7 +18,16 @@ struct MessagesScreen: View {
                 List {
                     entry("互动消息", "heart", router.unread) { router.open(.notices) }
                     if !inbox.strangers.isEmpty { entry("陌生人消息", "person.crop.circle.badge.questionmark", inbox.strangerUnread) { router.open(.strangers) } }
-                    ForEach(inbox.conversations) { ConversationRow(conversation: $0) }
+                    let pinned = inbox.conversations.filter(\.isPinned)
+                    let rest = inbox.conversations.filter { !$0.isPinned }
+                    // 置顶的连成一块，和下面的普通会话隔开
+                    ForEach(Array(pinned.enumerated()), id: \.element.id) { i, c in
+                        ConversationRow(conversation: c, pinnedEdge: (i == 0, i == pinned.count - 1))
+                    }
+                    if !pinned.isEmpty, !rest.isEmpty {
+                        Color.clear.frame(height: 8).listRowBackground(Color.clear).listRowSeparator(.hidden).listRowInsets(.init())
+                    }
+                    ForEach(rest) { ConversationRow(conversation: $0) }
                     if inbox.conversations.isEmpty { state.frame(maxWidth: .infinity).padding(.vertical, 60).listRowSeparator(.hidden).listRowBackground(Color.clear) }
                 }
                 .listStyle(.plain)
@@ -119,6 +128,8 @@ private struct UnreadDot: View {
 
 private struct ConversationRow: View {
     let conversation: Conversation
+    /// 在置顶那一块里的位置：是不是第一行、最后一行。nil 是普通会话
+    var pinnedEdge: (first: Bool, last: Bool)?
     @Environment(Router.self) private var router
     @State private var asksDelete = false
 
@@ -147,7 +158,7 @@ private struct ConversationRow: View {
         .buttonStyle(.plain)
         .listRowSeparator(.hidden)
         .listRowInsets(.init(top: 11, leading: 20, bottom: 11, trailing: 20))
-        .listRowBackground(RoundedRectangle(cornerRadius: 20).fill(.primary.opacity(c.isPinned ? 0.06 : 0)).padding(.horizontal, 8))
+        .listRowBackground(pinnedBackground)
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if !c.isStranger {
                 Button(c.isPinned ? "取消置顶" : "置顶", systemImage: c.isPinned ? "pin.slash" : "pin") { act { try await Inbox.shared.setPinned(c, !c.isPinned) } }.tint(.gray)
@@ -162,6 +173,15 @@ private struct ConversationRow: View {
         .confirmationDialog("删除会话？", isPresented: $asksDelete, titleVisibility: .visible) {
             Button("删除", role: .destructive) { act { try await Inbox.shared.delete(c) } }
         }
+    }
+
+    @ViewBuilder private var pinnedBackground: some View {
+        if let edge = pinnedEdge {
+            let r: CGFloat = 20
+            UnevenRoundedRectangle(topLeadingRadius: edge.first ? r : 0, bottomLeadingRadius: edge.last ? r : 0,
+                                   bottomTrailingRadius: edge.last ? r : 0, topTrailingRadius: edge.first ? r : 0)
+                .fill(.primary.opacity(0.06)).padding(.horizontal, 8)
+        } else { Color.clear }
     }
 
     private func act(_ body: @escaping () async throws -> Void) {
