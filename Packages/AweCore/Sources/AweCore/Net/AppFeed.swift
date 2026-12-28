@@ -22,12 +22,14 @@ enum AppFeed {
     }()
 
     /// round 从 1 开始，每次加一，拿到的基本都是没见过的
-    static func get(_ path: String, round: Int, _ more: [String: String] = [:]) async throws -> (Data, URLResponse) {
+    static func get(_ path: String, round: Int, _ more: [String: String] = [:], cookie: String? = nil) async throws -> (Data, URLResponse) {
         var c = URLComponents(string: "https://aweme.snssdk.com" + path)!
         c.queryItems = ["aid": "1128", "app_name": "aweme", "version_code": "416000", "device_platform": "iphone", "os_version": "26.0", "ac": "wifi",
                         "device_id": device, "count": "20", "pull_type": round == 1 ? "0" : "2", "refresh_index": String(round)]
             .merging(more) { $1 }.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
-        let (data, r) = try await session.data(from: c.url!)
+        var req = URLRequest(url: c.url!)
+        if let cookie, !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        let (data, r) = try await session.data(for: req)
         guard (r as? HTTPURLResponse)?.statusCode == 200 else { throw DYError.blocked("HTTP \((r as? HTTPURLResponse)?.statusCode ?? 0)") }
         return (data, r)
     }
@@ -67,5 +69,30 @@ enum NearbyFeed {
             DYLiveModel.log("DDNEARBY round=\(r) city=\(city) 作品=\(items.count) \(data.count / 1024)KB")
             return items
         }
+    }
+}
+
+/// 手机版原版推荐流：App 自己的 /aweme/v1/feed/，不要签名（和同城、瀑布流同一套）。
+/// 竖屏占比和 App 里一致，远高于网页版 tab/feed。登录了就带上账号 cookie，推荐跟账号走；
+/// 没登录是冷启动内容。拿不到数据时由调用方回退网页版推荐流。
+enum AppRecommendFeed {
+    @MainActor private static var round = 0
+
+    static func posts() async throws -> [DYAweme] {
+        let r = await MainActor.run { round += 1; return round }
+        let ck = await DYNativeCookies.load()
+        let loggedIn = !(ck.map["sessionid"] ?? ck.map["sessionid_ss"] ?? "").isEmpty
+        let (data, _) = try await AppFeed.get("/aweme/v1/feed/", round: r,
+            ["type": "0", "max_cursor": "0", "min_cursor": "0", "count": "20"],
+            cookie: loggedIn ? ck.header : nil)
+        // 字段和网页接口一样，用同一段脚本整理。直播和广告不要
+        let body = """
+        const list = (parse(raw) || {}).aweme_list || [];
+        return JSON.stringify(list.filter(a => a && a.aweme_id && a.video && a.aweme_type !== 101 && !a.is_ads && !a.raw_ad_data).map(mapA));
+        """
+        guard let json = await DYNativeJS.shared.run(prelude: DouyinBridge.requestJS, body: body, args: ["raw": String(decoding: data, as: UTF8.self)], name: "appfeed") else { throw DYError.bad("手机版推荐没有返回内容") }
+        let items = try JSONDecoder().decode([DYAweme].self, from: Data(json.utf8))
+        DYLiveModel.log("DDAPPFEED round=\(r) 登录=\(loggedIn ? 1 : 0) 作品=\(items.count) \(data.count / 1024)KB")
+        return items
     }
 }
