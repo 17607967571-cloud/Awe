@@ -136,9 +136,12 @@ public final class AweClient {
 
     // MARK: 信息流
 
-    /// 推荐。广告直接去掉；直播卡片保留
+    /// 推荐：优先手机版原版接口（竖屏占比和 App 一致），拿不到再回退网页版。广告直接去掉
     public func recommended() async throws -> [Post] {
         try await wrap {
+            if let items = try? await AppRecommendFeed.posts(), !items.isEmpty {
+                return items.map(Post.init)
+            }
             for _ in 0..<3 {
                 let items = try await self.bridge.fetchFeed().items.filter { $0.isAd != true }
                 if !items.isEmpty { return items.map(Post.init) }
