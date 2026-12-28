@@ -170,9 +170,28 @@ private struct LivePage: View {
             if !isClear {
                 Group {
                     header.frame(width: p.top.width, height: p.top.height).offset(x: p.top.minX, y: p.top.minY)
-                    talk(p).frame(width: p.talk.width, height: p.talk.height, alignment: .bottomLeading).offset(x: p.talk.minX, y: p.talk.minY)
-                    if p.splitsActions {
-                        actions.frame(width: p.edge, height: p.talk.maxY, alignment: .bottomTrailing).allowsHitTesting(!writes).opacity(writes ? 0 : 1)
+                    // 横屏时不显示聊天列表，只留一个小输入框；操作按钮保留在右下角
+                    if box.width <= box.height {
+                        talk(p).frame(width: p.talk.width, height: p.talk.height, alignment: .bottomLeading).offset(x: p.talk.minX, y: p.talk.minY)
+                    } else if writes, isCurrent {
+                        DanmakuBar(placeholder: "说点什么") { try await chat.send($0) } close: { withAnimation(.smooth(duration: 0.3)) { writes = false } }
+                            .frame(width: min(box.width - 24, 520)).offset(x: 12, y: box.height - 68)
+                            .transition(.blurReplace)
+                    } else {
+                        Button(action: write) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "face.smiling").font(.system(size: 15))
+                                Text("说点什么").font(.footnote)
+                            }
+                            .foregroundStyle(.white.opacity(0.85))
+                            .padding(.horizontal, 14).frame(height: 36).contentShape(.capsule)
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular, in: .capsule)
+                        .offset(x: 12, y: box.height - 48)
+                    }
+                    if p.splitsActions || box.width > box.height {
+                        actions.frame(width: p.edge > 0 ? p.edge : box.width - 12, height: box.width > box.height ? box.height - 12 : p.talk.maxY, alignment: .bottomTrailing).allowsHitTesting(!writes).opacity(writes ? 0 : 1)
                     }
                 }
                 .transition(.opacity)
@@ -234,7 +253,7 @@ private struct LivePage: View {
                     Button("重试") { Task { await player.open(room) } }.buttonStyle(.glass)
                 }
             } else if player.isWaiting { ProgressView().controlSize(.large) }
-            if flies, !isClear { FlyingChat(chat: chat, topInset: 64, right: 0) }
+            if flies, !isClear, box.width <= box.height { FlyingChat(chat: chat, topInset: 64, right: 0) }
         }
     }
 
@@ -359,6 +378,8 @@ private struct LivePage: View {
                 .modifier(Round())
             ShareLink(item: room.webURL, subject: Text(room.owner.name), message: Text(room.title)) { Label("分享", systemImage: "arrowshape.turn.up.right.fill") }
                 .modifier(Round())
+            Button(box.width > box.height ? "竖屏" : "横屏", systemImage: "rectangle.landscape.rotate") { rotate() }
+                .modifier(Round())
             Menu("更多", systemImage: "ellipsis") {
                 Button("清屏", systemImage: "rectangle") { withAnimation(.smooth(duration: 0.25)) { isClear = true } }
                 Toggle("飞行弹幕", systemImage: "text.line.first.and.arrowtriangle.forward", isOn: $flies)
@@ -377,6 +398,13 @@ private struct LivePage: View {
     }
 
     // MARK: 动作
+
+    /// 横竖屏切换：横屏直播不用手动转手机，点一下整页转过去；再点转回来
+    private func rotate() {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        let target: UIInterfaceOrientationMask = box.width > box.height ? .portrait : .landscapeRight
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { _ in }
+    }
 
     private func write() {
         guard client.session == .signedIn else { router.showsLogin = true; return }
