@@ -136,14 +136,22 @@ public final class AweClient {
 
     // MARK: 信息流
 
-    /// 推荐：优先手机版原版接口（竖屏占比和 App 一致），拿不到再回退网页版。广告直接去掉
+    /// 推荐：优先手机版原版接口（竖屏占比和 App 一致），拿不到再回退网页版。广告直接去掉。
+    /// 手机版接口本身长视频也不少（实测一批约四成超过 3 分钟），再滤掉 3 分钟以上的，
+    /// 不够一屏就多拉几批凑满；图文和直播 duration 为 0，保留。
     public func recommended() async throws -> [Post] {
         try await wrap {
-            if let items = try? await AppRecommendFeed.posts(), !items.isEmpty {
-                return items.map(Post.init)
+            let short: @Sendable (DYAweme) -> Bool = { $0.duration <= 180 }
+            var got: [DYAweme] = []
+            var seenIDs = Set<String>()
+            for _ in 0..<4 {
+                guard let items = try? await AppRecommendFeed.posts(), !items.isEmpty else { break }
+                got += items.filter { short($0) && seenIDs.insert($0.id).inserted }
+                if got.count >= 8 { break }
             }
+            if !got.isEmpty { return got.map(Post.init) }
             for _ in 0..<3 {
-                let items = try await self.bridge.fetchFeed().items.filter { $0.isAd != true }
+                let items = try await self.bridge.fetchFeed().items.filter { $0.isAd != true && short($0) }
                 if !items.isEmpty { return items.map(Post.init) }
             }
             return []
