@@ -379,6 +379,10 @@ private struct PostHeader: View {
                 action(r.isCollected ? "star.fill" : "star", r.collects.short, "收藏", tint: r.isCollected ? .yellow : nil) { r.toggleCollect(post, client: client, router: router) }
                 Button { shares = true } label: { label("square.and.arrow.up", post.shares.short, nil) }.buttonStyle(.plain).accessibilityLabel("分享")
                     .background(Color.clear.sheet(isPresented: $shares) { ShareSheet(post: post) })
+                let tools = PostTools(post: post, model: model, client: client, router: router)
+                Button { tools.save() } label: { label("square.and.arrow.down", nil, nil) }.buttonStyle(.plain).accessibilityLabel("保存到相册")
+                Button { tools.dislike() } label: { label("hand.thumbsdown", nil, nil) }.buttonStyle(.plain).accessibilityLabel("不感兴趣")
+                Button { openSettings() } label: { label("gearshape", nil, nil) }.buttonStyle(.plain).accessibilityLabel("设置")
                 MoreMenu(post: post, model: model, openSettings: openSettings) { label("ellipsis", nil, nil) }
             }
             .padding(.horizontal, -4)
@@ -438,9 +442,6 @@ private struct MoreMenu<Label: View>: View {
                         .pickerStyle(.menu)
                 }
             }
-            Button("保存到相册", systemImage: "square.and.arrow.down", action: tools.save)
-            Button("不感兴趣", systemImage: "hand.thumbsdown", action: tools.dislike)
-            Section { Button("设置", systemImage: "gearshape", action: openSettings) }
         } label: { label }
             .buttonStyle(.plain)
             .accessibilityLabel("更多")

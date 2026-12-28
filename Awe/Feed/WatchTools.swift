@@ -45,11 +45,10 @@ struct WatchTools: View {
                 ([.auto] + post.qualities).map { q in UIAction(title: q.title, state: q == quality ? .on : .off) { _ in pool.setQuality(q) } }
             }))
         }
-        items.append(ToolItem(title: "更多", symbol: "ellipsis", hasNews: Updater.shared.hasNews, action: .menu {
-            [UIAction(title: "保存到相册", image: UIImage(systemName: "square.and.arrow.down")) { _ in tools.save() },
-             UIAction(title: "不感兴趣", image: UIImage(systemName: "hand.thumbsdown")) { _ in tools.dislike() },
-             UIMenu(options: .displayInline, children: [UIAction(title: "设置", image: UIImage(systemName: "gearshape")) { _ in router.open(.settings) }])]
-        }))
+        // 原来藏在「更多」二级菜单里的三项，直接放到一级工具条
+        items.append(ToolItem(title: "保存到相册", symbol: "square.and.arrow.down", action: .run(tools.save)))
+        items.append(ToolItem(title: "不感兴趣", symbol: "hand.thumbsdown", action: .run(tools.dislike)))
+        items.append(ToolItem(title: "设置", symbol: "gearshape", hasNews: Updater.shared.hasNews, action: .run { router.open(.settings) }))
         return items
     }
 }
